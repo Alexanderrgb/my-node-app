@@ -1,5 +1,7 @@
 require('dotenv').config();
+// Используем обычный mysql2 для потоков и promise-версию для обычных запросов
 const mysql = require('mysql2/promise');
+const mysqlCallback = require('mysql2'); 
 
 async function main() {
     const config = {
@@ -14,19 +16,22 @@ async function main() {
     
     // 1. Ошибка подключения (неверный порт)
     try {
-        await mysql.createConnection({ ...config, port: 9999 });
+        const conn = await mysql.createConnection({ ...config, port: 9999 });
+        await conn.end();
     } catch (err) {
         console.log(`[${err.code}] Сервер недоступен`);
     }
 
-    // 2. Ошибка авторизации
+    // 2. Ошибка авторизации (неверный пароль)
     try {
-        await mysql.createConnection({ ...config, password: 'wrongpassword' });
+        const conn = await mysql.createConnection({ ...config, password: 'wrongpassword' });
+        await conn.end();
     } catch (err) {
         console.log(`[${err.code}] Неверный пароль`);
     }
 
-    const pool = mysql.createPool({ ...config, connectionLimit: 10 });
+    // Создаем пул для обычных запросов
+    const pool = mysql.createPool(config);
 
     // 3. Синтаксическая ошибка
     try {
@@ -40,15 +45,15 @@ async function main() {
     await pool.query(`
         CREATE TABLE big_data (
             id INT AUTO_INCREMENT PRIMARY KEY,
-            name VARCHAR(100) NOT NULL,
+            name VARCHAR(100) UNIQUE, 
             val INT
         )
     `);
 
     // 4. Дубликат ключа
     try {
-        await pool.query("INSERT INTO big_data (id, name, val) VALUES (1, 'Test', 10)");
-        await pool.query("INSERT INTO big_data (id, name, val) VALUES (1, 'Test2', 20)");
+        await pool.query("INSERT INTO big_data (name, val) VALUES ('Test', 10)");
+        await pool.query("INSERT INTO big_data (name, val) VALUES ('Test', 20)");
     } catch (err) {
         console.log(`[${err.code}] Дублирование ключа`);
     }
@@ -60,15 +65,16 @@ async function main() {
         console.log(`[${err.code}] NULL в NOT NULL столбце`);
     }
 
-
     console.log('\n=== Потоковый запрос ===');
-    // Генерация 100 000 записей (используем пачки для скорости)
+    
+    // Генерация 100 000 записей
     console.log('Генерация 100 000 записей...');
     let values = [];
     for (let i = 2; i <= 100000; i++) {
         values.push([`User_${i}`, Math.floor(Math.random() * 100)]);
     }
-    // Вставляем пачками по 10 000
+    
+    // Вставляем пачками по 10 000 для скорости
     for (let i = 0; i < values.length; i += 10000) {
         await pool.query('INSERT INTO big_data (name, val) VALUES ?', [values.slice(i, i + 10000)]);
     }
@@ -77,9 +83,12 @@ async function main() {
     let count = 0;
     const startTime = Date.now();
 
-    // Чтение через поток
-    const stream = pool.query('SELECT * FROM big_data').stream();
+    // Создаем отдельный пул для стриминга (без /promise)
+    const streamPool = mysqlCallback.createPool(config);
     
+    // Запускаем поток
+    const stream = streamPool.query('SELECT * FROM big_data').stream({ objectMode: true });
+
     stream.on('data', (row) => {
         count++;
         if (count % 25000 === 0) {
@@ -94,6 +103,7 @@ async function main() {
         // Очистка
         await pool.query('DROP TABLE big_data');
         await pool.end();
+        streamPool.end();
         console.log('Тестовая таблица удалена. Пул закрыт.');
     });
 
