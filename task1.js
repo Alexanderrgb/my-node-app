@@ -1,45 +1,59 @@
-const { Readable } = require('stream');
+require('dotenv').config();
+const mysql = require('mysql2/promise');
 
-const GROUP = '477';
-const STUDENT = 'Судник Александр';
+async function singleConnection() {
+    console.log('=== Одиночное соединение ===');
+    try {
+        const connection = await mysql.createConnection({
+            host: process.env.DB_HOST,
+            port: process.env.DB_PORT,
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME
+        });
 
-// Данные, которые будем выдавать по частям
-const chunks = [
-    `Группа: ${GROUP}`,
-    `Студент: ${STUDENT}`,
-    `Лабораторная работа: №21`,
-    `Тема: Потоки в Node.js`
-];
-
-let currentChunk = 0;
-let totalSize = 0;
-
-const myReadable = new Readable({
-    read() {
-        if (currentChunk < chunks.length) {
-            const data = chunks[currentChunk] + '\n';
-            totalSize += Buffer.byteLength(data);
-            console.log(`[CHUNK ${currentChunk + 1}] ${chunks[currentChunk]}`);
-            this.push(data); // Отправляем чанк
-            currentChunk++;
-        } else {
-            this.push(null); // Конец потока
-        }
+        console.log('Подключение установлено');
+        const [rows] = await connection.query('SELECT VERSION() as version, DATABASE() as db, USER() as user');
+        
+        console.log(`Версия MySQL: ${rows[0].version}`);
+        console.log(`Текущая БД: ${rows[0].db}`);
+        console.log(`Пользователь: ${rows[0].user}`);
+        
+        await connection.end();
+        console.log('Соединение закрыто\n');
+    } catch (err) {
+        console.error('Ошибка подключения:', err.code, err.message);
     }
-});
+}
 
-console.log('=== Демонстрация Readable-потока ===');
+async function poolConnection() {
+    console.log('=== Пул соединений ===');
+    try {
+        const pool = mysql.createPool({
+            host: process.env.DB_HOST,
+            port: process.env.DB_PORT,
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME,
+            waitForConnections: true,
+            connectionLimit: 10,
+            queueLimit: 0
+        });
 
-myReadable.on('data', () => {
-    // Данные уже выведены в методе read()
-});
+        console.log('Пул создан (лимит: 10)');
+        const [rows] = await pool.query('SELECT VERSION() as version');
+        console.log(`Версия MySQL: ${rows[0].version}`);
+        console.log('Пул готов к работе');
+        
+        await pool.end();
+    } catch (err) {
+        console.error('Ошибка пула:', err.code, err.message);
+    }
+}
 
-myReadable.on('end', () => {
-    console.log('[END] Поток завершен');
-    console.log(`Всего получено чанков: ${chunks.length}`);
-    console.log(`Общий размер данных: ${totalSize} байт`);
-});
+async function main() {
+    await singleConnection();
+    await poolConnection();
+}
 
-myReadable.on('error', (err) => {
-    console.error('[ERROR]', err.message);
-});
+main();
