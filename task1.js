@@ -1,52 +1,59 @@
 require('dotenv').config();
-const { MongoClient } = require('mongodb');
+const mysql = require('mysql2/promise');
 
-const URI = process.env.MONGO_URI;
-const DB_NAME = process.env.DB_NAME;
+async function singleConnection() {
+    console.log('=== Одиночное соединение ===');
+    try {
+        const connection = await mysql.createConnection({
+            host: process.env.DB_HOST,
+            port: process.env.DB_PORT,
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME
+        });
+
+        console.log('Подключение установлено');
+        const [rows] = await connection.query('SELECT VERSION() as version, DATABASE() as db, USER() as user');
+        
+        console.log(`Версия MySQL: ${rows[0].version}`);
+        console.log(`Текущая БД: ${rows[0].db}`);
+        console.log(`Пользователь: ${rows[0].user}`);
+        
+        await connection.end();
+        console.log('Соединение закрыто\n');
+    } catch (err) {
+        console.error('Ошибка подключения:', err.code, err.message);
+    }
+}
+
+async function poolConnection() {
+    console.log('=== Пул соединений ===');
+    try {
+        const pool = mysql.createPool({
+            host: process.env.DB_HOST,
+            port: process.env.DB_PORT,
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME,
+            waitForConnections: true,
+            connectionLimit: 10,
+            queueLimit: 0
+        });
+
+        console.log('Пул создан (лимит: 10)');
+        const [rows] = await pool.query('SELECT VERSION() as version');
+        console.log(`Версия MySQL: ${rows[0].version}`);
+        console.log('Пул готов к работе');
+        
+        await pool.end();
+    } catch (err) {
+        console.error('Ошибка пула:', err.code, err.message);
+    }
+}
 
 async function main() {
-    console.log('=== Подключение к MongoDB ===');
-    
-    const client = new MongoClient(URI);
-    
-    try {
-        await client.connect();
-        console.log('Подключение установлено');
-        
-        const db = client.db(DB_NAME);
-        
-        const ping = await db.command({ ping: 1 });
-        console.log('Ping:', ping.ok === 1 ? 'OK' : 'FAIL');
-        
-        const buildInfo = await db.admin().buildInfo();
-        console.log(`Версия MongoDB: ${buildInfo.version}`);
-        
-        console.log('Список БД:');
-        const dbsList = await db.admin().listDatabases();
-        dbsList.databases.forEach(d => console.log(`- ${d.name}`));
-        
-        
-        console.log(`Коллекции в ${DB_NAME}:`);
-        const collections = await db.listCollections().toArray();
-        if (collections.length === 0) {
-            console.log('(пусто - БД создана лениво)');
-        } else {
-            collections.forEach(c => console.log(`- ${c.name}`));
-        }
-        
-        console.log('\n=== Heartbeat ===');
-        console.log(`[HEARTBEAT] Успешно: ${new Date().toISOString()}`);
-        setTimeout(() => {
-            console.log(`[HEARTBEAT] Успешно: ${new Date().toISOString()}`);
-            console.log('Соединение стабильно');
-            console.log('Соединение закрыто');
-            client.close();
-        }, 2000);
-        
-    } catch (err) {
-        console.error('Ошибка подключения:', err.message);
-        await client.close();
-    }
+    await singleConnection();
+    await poolConnection();
 }
 
 main();
